@@ -42,6 +42,28 @@ test('两家不出后牌权回到上一手玩家', () => {
   assert.equal(state.lastPlay, null);
 });
 
+test('权威动作引擎允许同一玩家不限次数破规出牌', () => {
+  let state = bidToPlaying('unlimited-forced-play');
+  const invalidPair = (hand) => {
+    const first = hand[0];
+    const second = hand.find((card) => card.rank !== first.rank);
+    return [first, second];
+  };
+
+  const first = invalidPair(state.hands[0]);
+  assert.equal(classifyPlay(first), null);
+  state = reduceAuthoritativeAction(state, { type: 'play', player: 0, cardIds: first.map((card) => card.id), forced: true });
+  assert.equal(state.lastPlay.type, 'rule_break');
+  state = reduceAuthoritativeAction(state, { type: 'pass', player: 2 });
+  state = reduceAuthoritativeAction(state, { type: 'pass', player: 1 });
+
+  const second = invalidPair(state.hands[0]);
+  assert.equal(classifyPlay(second), null);
+  state = reduceAuthoritativeAction(state, { type: 'play', player: 0, cardIds: second.map((card) => card.id), forced: true });
+  assert.equal(state.lastPlay.type, 'rule_break');
+  assert.equal(state.playCounts[0], 2);
+});
+
 test('玩家投影不会泄露其他两家的暗牌和洗牌种子', () => {
   const state = createAuthoritativeGame({ seed: 'hidden-information', commit: 'locked' });
   const view = projectGameForPlayer(state, 1);

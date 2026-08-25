@@ -9,6 +9,10 @@
     "backgroundColor": "#071b16",
     "allowMixedContent": true
   },
+  "ios": {
+    "backgroundColor": "#071b16",
+    "contentInset": "never"
+  },
   "plugins": {
     "SystemBars": {
       "insetsHandling": "disable",

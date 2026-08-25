@@ -4,6 +4,7 @@ import { canBeat, classifyPlay, enumeratePlayableOptions, findBestGesturePlay, m
 import { defaultLanWebSocketUrl, LanClient, readLanSession } from './lanClient';
 import { canHostOnThisDevice, PhoneLanHostController } from './phoneLanHost';
 import { Icon } from './icons';
+import { advanceSecretTap } from './secretTrigger';
 
 const SERVER_KEY = 'token-landlords:lan-server:v1';
 
@@ -47,13 +48,17 @@ function LanMatch({ room, client, onExit }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [hintIndex, setHintIndex] = useState(0);
+  const [forcedPlayUnlocked, setForcedPlayUnlocked] = useState(false);
   const previousVersion = useRef(game.stateVersion);
+  const sealTapRef = useRef({ count: 0, lastAt: 0 });
   const selectedRef = useRef(selected);
   const handElement = useRef(null);
   const dragState = useRef({ active: false, mode: 'select', visited: new Set(), initial: new Set(), pointerId: null, lastIndex: null, frame: null, lastPoint: null });
   const selectedCards = useMemo(() => game.selfHand.filter((card) => selected.includes(card.id)), [game.selfHand, selected]);
   const selectedCombo = useMemo(() => classifyPlay(selectedCards), [selectedCards]);
-  const canSubmit = Boolean(selectedCombo && canBeat(selectedCombo, game.lastPlay));
+  const naturalCanSubmit = Boolean(selectedCombo && canBeat(selectedCombo, game.lastPlay));
+  const forcedSelectionReady = Boolean(forcedPlayUnlocked && selected.length && !naturalCanSubmit);
+  const canSubmit = naturalCanSubmit || forcedSelectionReady;
   const hints = useMemo(() => enumeratePlayableOptions(game.selfHand, game.lastPlay), [game.selfHand, game.lastPlay]);
   // Dou Dizhu proceeds counter-clockwise on this table: self -> right -> left.
   const rightSeat = (self + 2) % 3;
@@ -116,7 +121,7 @@ function LanMatch({ room, client, onExit }) {
       visitPoint(event.clientX, event.clientY);
       drag.active = false;
       drag.frame = null;
-      if (drag.mode !== 'select' || drag.visited.size < 2 || game.phase !== 'playing') return;
+      if (drag.mode !== 'select' || drag.visited.size < 2 || game.phase !== 'playing' || forcedPlayUnlocked) return;
       const intended = new Set([...drag.initial, ...drag.visited]);
       const gestureCards = game.selfHand.filter((card) => intended.has(card.id));
       const best = findBestGesturePlay(game.selfHand, gestureCards, game.lastPlay);
@@ -130,10 +135,10 @@ function LanMatch({ room, client, onExit }) {
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', cancel);
     return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', cancel); cancel(); };
-  }, [game.selfHand, game.lastPlay, game.phase]);
+  }, [game.selfHand, game.lastPlay, game.phase, forcedPlayUnlocked]);
 
   useEffect(() => {
-    if (game.phase !== 'playing' || !selected.length || selectedCombo || dragState.current.active) return undefined;
+    if (game.phase !== 'playing' || !selected.length || selectedCombo || forcedSelectionReady || dragState.current.active) return undefined;
     const likely = matchLikelyPlay(game.selfHand, selectedCards, game.lastPlay);
     if (!likely?.length) return undefined;
     const signature = [...selected].sort().join('|');
@@ -143,7 +148,7 @@ function LanMatch({ room, client, onExit }) {
       setNotice(`已智能匹配${playNames[classifyPlay(likely).type]}`);
     }, 420);
     return () => window.clearTimeout(timer);
-  }, [game.phase, game.selfHand, game.lastPlay, selected, selectedCards, selectedCombo]);
+  }, [game.phase, game.selfHand, game.lastPlay, selected, selectedCards, selectedCombo, forcedSelectionReady]);
 
   const startCardDrag = (event, id) => {
     if (game.phase !== 'playing' || (event.pointerType !== 'touch' && event.button !== 0)) return;
@@ -159,6 +164,7 @@ function LanMatch({ room, client, onExit }) {
     setBusy(true);
     try {
       await client.act(action, game.stateVersion);
+      if (action.forced) setForcedPlayUnlocked(false);
     } catch (error) {
       setBusy(false);
       setNotice(error.message);
@@ -172,6 +178,14 @@ function LanMatch({ room, client, onExit }) {
     setSelected(option.map((card) => card.id));
     setHintIndex((value) => (value + 1) % hints.length);
     setNotice(`提示 ${playNames[classifyPlay(option).type]} · ${hintIndex % hints.length + 1}/${hints.length}`);
+  };
+
+  const handleSealTap = () => {
+    if (forcedPlayUnlocked) return;
+    const tap = advanceSecretTap(sealTapRef.current);
+    sealTapRef.current = tap.state;
+    if (!tap.triggered) return;
+    setForcedPlayUnlocked(true);
   };
 
   if (game.phase === 'ended') {
@@ -188,7 +202,8 @@ function LanMatch({ room, client, onExit }) {
         <span><small>倍数</small><b>×{game.multiplier}</b></span>
       </header>
       <section className="lan-table">
-        <div className="table-surface premium-table"><div className="table-ring" /><div className="table-logo"><b>斗</b><span>LAN FRIEND ROOM</span></div></div>
+        <div className="table-surface premium-table"><div className="table-ring" /></div>
+        <button type="button" className="table-logo lan-table-secret" onClick={handleSealTap} aria-label="牌桌印章"><b>斗</b><span>LAN FRIEND ROOM</span></button>
         <Seat player={playerAt(leftSeat)} cards={game.handSizes[leftSeat]} active={game.current === leftSeat} side="left" landlord={game.landlord === leftSeat} />
         <Seat player={playerAt(rightSeat)} cards={game.handSizes[rightSeat]} active={game.current === rightSeat} side="right" landlord={game.landlord === rightSeat} />
         <div className="lan-bottom-cards"><strong>地主牌</strong><div>{game.bottom.length ? game.bottom.map((card) => <CardFace key={card.id} card={card} compact />) : Array.from({ length: game.bottomCount }, (_, index) => <i key={index}>T</i>)}</div></div>
@@ -202,7 +217,7 @@ function LanMatch({ room, client, onExit }) {
               ? <><button disabled={busy} onClick={() => submit({ type: 'bid', score: 0 })}>不叫</button>{[1, 2, 3].filter((score) => score > game.highestBid).map((score) => <button className="primary" disabled={busy} key={score} onClick={() => submit({ type: 'bid', score })}>{score} 分</button>)}</>
               : <span>等待 {playerAt(game.current)?.name} 叫分…</span>
           ) : (
-            <><button onClick={() => setSelected([])} disabled={!selected.length || busy}>重选</button><button onClick={hint} disabled={!hints.length || busy}>提示 {hints.length ? `${hintIndex % hints.length + 1}/${hints.length}` : ''}</button><button onClick={() => submit({ type: 'pass' })} disabled={game.current !== self || !game.lastPlay || busy}>不出</button><button className="primary" disabled={game.current !== self || !selected.length || !canSubmit || busy} onClick={() => submit({ type: 'play', cardIds: selected })}>{busy ? '同步中' : canSubmit ? `出牌 · ${playNames[selectedCombo.type]}` : '请选择牌'}</button></>
+            <><button onClick={() => setSelected([])} disabled={!selected.length || busy}>重选</button><button onClick={hint} disabled={!hints.length || busy}>提示 {hints.length ? `${hintIndex % hints.length + 1}/${hints.length}` : ''}</button><button onClick={() => submit({ type: 'pass' })} disabled={game.current !== self || !game.lastPlay || busy}>不出</button><button className="primary" disabled={game.current !== self || !selected.length || !canSubmit || busy} onClick={() => submit({ type: 'play', cardIds: selected, forced: forcedSelectionReady })}>{busy ? '同步中' : canSubmit ? selectedCombo ? `出牌 · ${playNames[selectedCombo.type]}` : '出牌' : '请选择牌'}</button></>
           )}
         </div>
         {notice && <div className="lan-notice">{notice}</div>}

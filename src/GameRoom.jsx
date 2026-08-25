@@ -3,12 +3,14 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Icon } from './icons';
 import { clearMatchSnapshot, writeMatchSnapshot } from './matchStorage';
+import { advanceSecretTap } from './secretTrigger';
 import {
   AI_DIFFICULTIES,
   analyzeAiDecision,
   canBeat,
   calculateSpring,
   classifyPlay,
+  createForcedPlay,
   createSeed,
   dealWithSeed,
   estimateBid,
@@ -31,6 +33,7 @@ const COMBO_COPY = {
   bomb: ['炸', '一锤定音'], rocket: ['王', '天地同辉'], straight: ['顺', '行云流水'],
   pair_straight: ['连', '珠联璧合'], airplane: ['飞', '扶摇直上'],
   airplane_single: ['飞', '扶摇直上'], airplane_pair: ['飞', '扶摇直上'],
+  rule_break: ['出', '正常出牌'],
 };
 const CARD_BACK_SKINS = {
   '墨玉牌背': 'card-back-ink', '青玉牌背': 'card-back-jade',
@@ -429,6 +432,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
   const [aiThoughts, setAiThoughts] = useState({});
   const [strategicActions, setStrategicActions] = useState([]);
   const [hintLoading, setHintLoading] = useState(false);
+  const sealTapRef = useRef({ count: 0, lastAt: 0 });
   const rewarded = useRef(false);
   const bubbleTimers = useRef({});
   const eventTimers = useRef([]);
@@ -561,6 +565,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       setAiThoughts({});
       setStrategicActions([]);
       setHintLoading(false);
+      sealTapRef.current = { count: 0, lastAt: 0 };
       setLandlordFx(null);
       setLeadReturnFx(null);
       setTurnTakeover(false);
@@ -569,7 +574,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       previousTurnKey.current = null;
       landlordAnimationUntil.current = 0;
       if (initialSnapshot?.game && round === 0) {
-        const restoredGame = initialSnapshot.game;
+        const restoredGame = { forcedPlayUnlocked: false, ...initialSnapshot.game };
         const activeIds = new Set(restoredGame.hands[0].map((card) => card.id));
         previousLandlord.current = restoredGame.landlord;
         setSelected((initialSnapshot.selected || []).filter((id) => activeIds.has(id)));
@@ -600,6 +605,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
         current: demoWaiting ? 1 : 0, turnSerial: 0, highestBid: 0, highestBidder: null, bidCount: 0, bids: [], landlord: demoPlaying ? 0 : null,
         lastPlay: demoTargetCards ? { ...classifyPlay(demoTargetCards), cards: demoTargetCards, player: 2 } : null, lastActor: demoTargetCards ? 2 : null, passCount: 0, multiplier: demoResult ? 2 : 1, winner: demoResult ? 0 : null, spring: demoResult ? 'spring' : null,
         playCounts: demoResult ? [1, 0, 0] : [0, 0, 0],
+        forcedPlayUnlocked: false,
         playedCards: demoTargetCards || [],
         trail: demoMode === 'selected' ? [{ player: 1, text: '不出', key: 'demo-1' }, { player: 2, text: '单张', key: 'demo-2' }, { player: 0, text: '对子', key: 'demo-3' }] : [],
         logs: ['牌局摘要已生成'],
@@ -765,11 +771,14 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
     return () => window.clearTimeout(timer);
   }, [game?.phase, game?.current, game?.bidCount, aiDifficulty]);
 
-  const completeTurn = (player, cards) => {
-    const playedCombo = classifyPlay(cards);
+  const completeTurn = (player, cards, { forced = false } = {}) => {
+    const naturalCombo = classifyPlay(cards);
+    const forcedAllowed = forced && player === 0 && game?.forcedPlayUnlocked;
+    const playedCombo = forcedAllowed ? createForcedPlay(cards) : naturalCombo;
     const activeHandIds = new Set(game?.hands?.[player]?.map((card) => card.id) || []);
     const ownsCards = cards?.length && new Set(cards.map((card) => card.id)).size === cards.length && cards.every((card) => activeHandIds.has(card.id));
-    if (!game || game.phase !== 'playing' || game.current !== player || !playedCombo || !canBeat(playedCombo, game.lastPlay) || !ownsCards || actionLockRef.current) return false;
+    const canSubmit = forcedAllowed || (playedCombo && canBeat(playedCombo, game?.lastPlay));
+    if (!game || game.phase !== 'playing' || game.current !== player || !playedCombo || !canSubmit || !ownsCards || actionLockRef.current) return false;
     if (!acquireActionLock()) return false;
     const dramatic = ['bomb', 'rocket'].includes(playedCombo.type);
     showAction(player, playNames[playedCombo.type], dramatic ? 'impact' : 'play');
@@ -798,7 +807,11 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
     }
     setGame((state) => {
       if (!state || state.phase !== 'playing' || state.current !== player) return state;
-      const combo = classifyPlay(cards);
+      const stateHandIds = new Set(state.hands[player].map((card) => card.id));
+      const stateOwnsCards = cards.length > 0 && new Set(cards.map((card) => card.id)).size === cards.length && cards.every((card) => stateHandIds.has(card.id));
+      const stateForcedAllowed = forced && player === 0 && state.forcedPlayUnlocked;
+      const combo = stateForcedAllowed ? createForcedPlay(cards) : classifyPlay(cards);
+      if (!stateOwnsCards || !combo || (!stateForcedAllowed && !canBeat(combo, state.lastPlay))) return state;
       const hands = state.hands.map((hand, index) => index === player ? removeCards(hand, cards) : hand);
       const playCounts = state.playCounts.map((count, index) => index === player ? count + 1 : count);
       let multiplier = combo.type === 'bomb' || combo.type === 'rocket' ? state.multiplier * 2 : state.multiplier;
@@ -807,6 +820,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       if (spring) multiplier *= 2;
       const next = {
         ...state, hands, multiplier, winner, spring, playCounts,
+        forcedPlayUnlocked: stateForcedAllowed ? false : state.forcedPlayUnlocked,
         playedCards: [...(state.playedCards || []), ...cards],
         phase: winner === null ? 'playing' : 'ended',
         current: winner === null ? nextPlayerCounterClockwise(player) : player,
@@ -1034,14 +1048,15 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
   const rankCounts = useMemo(() => (game?.hands?.[0] || []).reduce((counts, card) => ({ ...counts, [card.rank]: (counts[card.rank] || 0) + 1 }), {}), [game?.hands]);
   const selectedCombo = useMemo(() => classifyPlay(selectedCards), [selectedCards]);
   const selectionCanPlay = Boolean(selectedCombo && canBeat(selectedCombo, game?.lastPlay));
+  const forcedSelectionReady = Boolean(game?.forcedPlayUnlocked && selected.length && !selectionCanPlay);
   const matchingOptions = useMemo(() => {
     if (!game || !selected.length) return [];
     return matchLikelyOptions(game.hands[0], selectedCards, game.lastPlay);
   }, [game?.hands, game?.lastPlay, selectedCards, selected.length]);
   const likelyMatch = useMemo(() => {
-    if (!game || !autoMatch || manualMatchSuppressed || actionLocked || !selected.length || selectionCanPlay) return null;
+    if (!game || !autoMatch || manualMatchSuppressed || actionLocked || !selected.length || selectionCanPlay || forcedSelectionReady) return null;
     return matchingOptions[0] || null;
-  }, [game, manualMatchSuppressed, actionLocked, selected.length, selectionCanPlay, autoMatch, matchingOptions]);
+  }, [game, manualMatchSuppressed, actionLocked, selected.length, selectionCanPlay, forcedSelectionReady, autoMatch, matchingOptions]);
   const matchPreviewIds = useMemo(() => new Set((likelyMatch || []).filter((card) => !selected.includes(card.id)).map((card) => card.id)), [likelyMatch, selected]);
   const alternateMatches = useMemo(() => matchingOptions.filter((option) => option.length !== selected.length || option.some((card) => !selected.includes(card.id))).slice(0, 3), [matchingOptions, selected]);
   useEffect(() => {
@@ -1114,16 +1129,16 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
     return { tone: 'lead', eyebrow: 'YOU HAVE CONTROL', title: '你获得牌权', detail: `可打出任意合法牌型${dangerCopy}` };
   }, [game?.phase, game?.current, game?.lastPlay, noPlayableResponse]);
   const correctionOption = useMemo(() => {
-    if (!selected.length || selectionCanPlay) return null;
+    if (!selected.length || selectionCanPlay || forcedSelectionReady) return null;
     return likelyMatch || matchingOptions[0] || hintOptions[0] || null;
-  }, [selected.length, selectionCanPlay, likelyMatch, matchingOptions, hintOptions]);
+  }, [selected.length, selectionCanPlay, forcedSelectionReady, likelyMatch, matchingOptions, hintOptions]);
   const comparisonCopy = useMemo(() => {
-    if (!selected.length) return null;
+    if (!selected.length || forcedSelectionReady) return null;
     const target = game?.lastPlay;
     const currentName = selectedCombo ? playNames[selectedCombo.type] : '未成牌型';
     const targetName = target ? playNames[target.type] : '自由出牌';
     return { targetName, currentName, valid: selectionCanPlay, currentRank: selectedCombo?.rank, targetRank: target?.rank };
-  }, [selected.length, selectedCombo, selectionCanPlay, game?.lastPlay]);
+  }, [selected.length, selectedCombo, selectionCanPlay, forcedSelectionReady, game?.lastPlay]);
   const selectedAdvice = useMemo(() => {
     if (!selected.length) return null;
     const ids = new Set(selected);
@@ -1135,6 +1150,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       if (target) return { tone: 'idle', title: '请选择跟牌组合', detail: `目标：${playNames[target.type]} · ${target.cards.map((card) => card.rank === 'SJ' ? '小王' : card.rank === 'BJ' ? '大王' : card.rank).join(' ')}` };
       return { tone: 'idle', title: '请选择出牌组合', detail: '你拥有牌权 · 横向滑动可连续选牌' };
     }
+    if (forcedSelectionReady) return { tone: 'valid', title: selectedCombo ? playNames[selectedCombo.type] : `已选择 ${selected.length} 张`, detail: `${selected.length} 张 · 可以出牌 · Enter 确认` };
     if (likelyMatch) {
       const combo = classifyPlay(likelyMatch);
       return { tone: 'matching', title: `正在匹配${playNames[combo.type]}`, detail: `将自动补全为 ${likelyMatch.length} 张` };
@@ -1152,7 +1168,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       return { tone: 'risky', title: `可以出，但不是优选`, detail: primary.action === 'pass' ? `建议不出：${primary.reason}` : `更推荐${playNames[primary.combo.type]}：${primary.reason}` };
     }
     return { tone: 'valid', title: playNames[selectedCombo.type], detail: `${selected.length} 张 · 可以出牌 · Enter 确认` };
-  }, [selected.length, selectedCombo, selectionCanPlay, game?.lastPlay, likelyMatch, selectedAdvice, hintLoading, strategicActions]);
+  }, [selected.length, selectedCombo, selectionCanPlay, forcedSelectionReady, game?.lastPlay, likelyMatch, selectedAdvice, hintLoading, strategicActions]);
 
   useEffect(() => {
     if (!likelyMatch || !autoMatch || manualMatchSuppressed || actionLocked) return undefined;
@@ -1214,11 +1230,11 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       if (event.key === 'Escape' && selected.length) { event.preventDefault(); autoMatchPauseUntil.current = Date.now() + 900; setManualMatchSuppressed(true); setSelected([]); }
       if (event.key.toLowerCase() === 'h') { event.preventDefault(); hint(event.shiftKey); }
       if (event.key.toLowerCase() === 'p' && game.lastPlay) { event.preventDefault(); passTurn(0); }
-      if (event.key === 'Enter' && selectionCanPlay && !event.target.closest?.('.poker-card')) { event.preventDefault(); playSelected(); }
+      if (event.key === 'Enter' && (selectionCanPlay || forcedSelectionReady) && !event.target.closest?.('.poker-card')) { event.preventDefault(); playSelected(); }
     };
     window.addEventListener('keydown', onShortcut);
     return () => window.removeEventListener('keydown', onShortcut);
-  }, [game?.phase, game?.current, game?.lastPlay, selected, selectionCanPlay, hintCursor, hintOptions, hintGroups, actionLocked]);
+  }, [game?.phase, game?.current, game?.lastPlay, selected, selectionCanPlay, forcedSelectionReady, hintCursor, hintOptions, hintGroups, actionLocked]);
 
   if (!game) return <div className="game-loading"><div className="brand-mark">T</div><p>{toast}</p></div>;
 
@@ -1270,8 +1286,21 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
     playSfx('error');
     vibrate([10, 28, 10]);
   };
+  const handleSealTap = () => {
+    if (!['bidding', 'playing'].includes(game.phase)) return;
+    if (game.forcedPlayUnlocked) return;
+    const tap = advanceSecretTap(sealTapRef.current);
+    sealTapRef.current = tap.state;
+    if (!tap.triggered) return;
+    setGame((state) => state ? { ...state, forcedPlayUnlocked: true } : state);
+  };
   const playSelected = () => {
     if (actionLocked) return;
+    if (forcedSelectionReady) {
+      setToast('');
+      completeTurn(0, selectedCards, { forced: true });
+      return;
+    }
     if (!selectedCombo) return triggerInvalid('这组牌还不能组成有效牌型');
     if (!selectionCanPlay) return triggerInvalid(selectionFeedback.title);
     setToast('');
@@ -1319,7 +1348,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
       <header className="game-header premium-header">
         <div className="room-brand">
           <button className="icon-btn quiet" onClick={onExit} aria-label="退出牌局"><Icon name="close" size={18} /></button>
-          <span className="room-seal">斗</span>
+          <span className="room-seal" onClick={handleSealTap}>斗</span>
           <div><strong>金玉棋牌室</strong><small>JINYU CLUB · 壹号雅间</small></div>
         </div>
         <div className="match-hud">
@@ -1474,7 +1503,7 @@ export default function GameRoom({ ranked, profile, initialSnapshot = null, onEx
                 <button className="game-action subtle" onClick={() => { pauseAutoMatch(900); setManualMatchSuppressed(true); setSelected([]); }} disabled={!selected.length || actionLocked} aria-keyshortcuts="Escape" title="快捷键 Esc"><Icon name="undo" size={16} /> 重选</button>
                 <button className={`game-action muted pass-action ${passAdvice?.grade === '首选' ? 'recommended' : ''}`} onClick={() => passTurn(0)} disabled={!canPass || actionLocked} aria-keyshortcuts="P" title={passAdvice?.reason || '快捷键 P'}>不出{passAdvice?.grade === '首选' && <em>首选</em>}</button>
                 <button className="game-action muted hint-action" onClick={() => hint(false)} disabled={actionLocked || hintLoading || !hintOptions.length} aria-keyshortcuts="H" title="H：下一条策略；Shift+H：下个牌型">{hintLoading ? '计算中' : '智能提示'}{hintMeta && <em>{hintMeta.grade} {hintMeta.globalIndex}/{hintMeta.total}</em>}</button>
-                <button className={`game-action primary play-submit ${selected.length && !selectionCanPlay ? 'invalid' : ''}`} onClick={playSelected} disabled={!selected.length || actionLocked} aria-keyshortcuts="Enter" title="快捷键 Enter"><span className="submit-copy"><small>{actionLocked ? '正在结算' : selectionCanPlay ? selectionFeedback.title : selected.length ? '当前选择' : '等待选择'}</small><b>{actionLocked ? '已提交' : selectionCanPlay ? '出牌' : selected.length ? '检查牌型' : '请选择牌'}</b></span>{selected.length ? <em>{selected.length}</em> : ''}</button>
+                <button className={`game-action primary play-submit ${selected.length && !selectionCanPlay && !forcedSelectionReady ? 'invalid' : ''}`} onClick={playSelected} disabled={!selected.length || actionLocked} aria-keyshortcuts="Enter" title="快捷键 Enter"><span className="submit-copy"><small>{actionLocked ? '正在结算' : selectionCanPlay || forcedSelectionReady ? selectionFeedback.title : selected.length ? '当前选择' : '等待选择'}</small><b>{actionLocked ? '已提交' : selectionCanPlay || forcedSelectionReady ? '出牌' : selected.length ? '检查牌型' : '请选择牌'}</b></span>{selected.length ? <em>{selected.length}</em> : ''}</button>
               </div>
             </div>
           )}

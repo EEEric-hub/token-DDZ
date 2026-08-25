@@ -49,3 +49,24 @@ test('重连令牌恢复原座位，错误令牌不能读取房间', () => {
   assert.equal(manager.snapshot(host.code, host.token).players[1].connected, true);
   assert.throws(() => manager.reconnect({ code: host.code, token: 'wrong' }), (error) => error.code === 'INVALID_SESSION');
 });
+
+test('联机房主接受同一玩家反复提交破规出牌', () => {
+  const { manager, host, guestA, guestB } = readyRoom();
+  let result = manager.performAction(host.code, host.token, { seq: 1, stateVersion: 0, action: { type: 'bid', score: 3 } });
+  const invalidPair = (hand) => {
+    const first = hand[0];
+    return [first, hand.find((card) => card.rank !== first.rank)];
+  };
+
+  const first = invalidPair(result.snapshot.game.selfHand);
+  result = manager.performAction(host.code, host.token, { seq: 2, stateVersion: 1, action: { type: 'play', cardIds: first.map((card) => card.id), forced: true } });
+  assert.equal(result.snapshot.game.lastPlay.type, 'rule_break');
+  manager.performAction(host.code, guestB.token, { seq: 1, stateVersion: 2, action: { type: 'pass' } });
+  manager.performAction(host.code, guestA.token, { seq: 1, stateVersion: 3, action: { type: 'pass' } });
+
+  const refreshed = manager.snapshot(host.code, host.token);
+  const second = invalidPair(refreshed.game.selfHand);
+  result = manager.performAction(host.code, host.token, { seq: 3, stateVersion: 4, action: { type: 'play', cardIds: second.map((card) => card.id), forced: true } });
+  assert.equal(result.snapshot.game.lastPlay.type, 'rule_break');
+  assert.equal(result.snapshot.game.playCounts[0], 2);
+});

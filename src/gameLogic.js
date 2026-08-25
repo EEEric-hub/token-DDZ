@@ -167,6 +167,11 @@ export function canBeat(play, previous) {
   return play.rank > previous.rank;
 }
 
+export function createForcedPlay(cards) {
+  if (!cards?.length) return null;
+  return { type: 'rule_break', rank: 18, length: cards.length, forced: true };
+}
+
 function cardsByValue(hand) {
   return countsOf([...hand].sort((a, b) => a.value - b.value));
 }
@@ -924,5 +929,5 @@ export function estimateBid(hand, difficulty = 'master', context = {}) {
 export const playNames = {
   single: '单张', pair: '对子', triple: '三张', triple_single: '三带一', triple_pair: '三带二',
   straight: '顺子', pair_straight: '连对', airplane: '飞机', airplane_single: '飞机带单', airplane_pair: '飞机带对',
-  four_two_single: '四带二', four_two_pair: '四带两对', bomb: '炸弹', rocket: '王炸',
+  four_two_single: '四带二', four_two_pair: '四带两对', bomb: '炸弹', rocket: '王炸', rule_break: '出牌',
 };

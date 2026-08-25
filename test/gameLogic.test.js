@@ -7,6 +7,7 @@ import {
   calculateSpring,
   chooseAiPlay,
   classifyPlay,
+  createForcedPlay,
   dealWithSeed,
   enumeratePlayableOptions,
   estimateMinimumTurns,
@@ -17,6 +18,7 @@ import {
   matchLikelyPlay,
   matchLikelyOptions,
   nextPlayerCounterClockwise,
+  playNames,
   recommendStrategicPlay,
   rankValue,
   rankStrategicActions,
@@ -90,6 +92,23 @@ test('比较规则正确处理同型、炸弹和王炸', () => {
   assert.equal(canBeat(bomb3, pair8), true);
   assert.equal(canBeat(rocket, bomb3), true);
   assert.equal(canBeat(bomb3, rocket), false);
+});
+
+test('彩蛋牌型允许任意杂牌强制打出且只接受炸弹或王炸压制', () => {
+  const fixedCards = (prefix, ranks) => ranks.map((rank, index) => ({
+    id: `${prefix}-${index}`,
+    rank,
+    value: rankValue(rank),
+    key: rank.includes('J') ? 'joker' : 'spade',
+  }));
+  const irregular = fixedCards('forced', ['3', '5', '9']);
+  assert.equal(classifyPlay(irregular), null);
+  const forced = createForcedPlay(irregular);
+  assert.deepEqual(forced, { type: 'rule_break', rank: 18, length: 3, forced: true });
+  assert.equal(playNames[forced.type], '出牌');
+  assert.equal(canBeat(classifyPlay(fixedCards('single', ['A'])), forced), false);
+  assert.equal(canBeat(classifyPlay(fixedCards('bomb', ['6', '6', '6', '6'])), forced), true);
+  assert.equal(canBeat(classifyPlay(fixedCards('rocket', ['SJ', 'BJ'])), forced), true);
 });
 
 test('顺子和连对必须长度一致才能比较', () => {

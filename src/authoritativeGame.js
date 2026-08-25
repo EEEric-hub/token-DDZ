@@ -2,6 +2,7 @@ import {
   canBeat,
   calculateSpring,
   classifyPlay,
+  createForcedPlay,
   createSeed,
   dealWithSeed,
   nextPlayerCounterClockwise,
@@ -96,9 +97,9 @@ function applyPlay(state, action) {
   reject(state.phase !== 'playing', 'WRONG_PHASE', '当前不在出牌阶段');
   reject(state.current !== action.player, 'NOT_YOUR_TURN', '还没有轮到该玩家出牌');
   const cards = cardsOwnedByPlayer(state, action.player, action.cardIds);
-  const combo = classifyPlay(cards);
+  const combo = action.forced ? createForcedPlay(cards) : classifyPlay(cards);
   reject(!combo, 'INVALID_COMBO', '提交的牌不能组成合法牌型');
-  reject(!canBeat(combo, state.lastPlay), 'CANNOT_BEAT', '提交的牌无法压过当前牌型');
+  reject(!action.forced && !canBeat(combo, state.lastPlay), 'CANNOT_BEAT', '提交的牌无法压过当前牌型');
 
   const hands = state.hands.map((hand, player) => player === action.player ? removeCards(hand, cards) : hand);
   const playCounts = state.playCounts.map((count, player) => player === action.player ? count + 1 : count);

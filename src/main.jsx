@@ -4,9 +4,15 @@ import { Capacitor } from '@capacitor/core';
 import App from './App';
 import './styles.css';
 
-if (Capacitor.isNativePlatform()) {
+const nativePreview = import.meta.env.DEV && new URLSearchParams(window.location.search).get('nativePreview') === 'ios';
+
+if (Capacitor.isNativePlatform() || nativePreview) {
   document.documentElement.classList.add('native-platform');
-  document.documentElement.classList.add(`native-${Capacitor.getPlatform()}`);
+  document.documentElement.classList.add(`native-${nativePreview ? 'ios' : Capacitor.getPlatform()}`);
+  if (nativePreview) {
+    document.documentElement.style.setProperty('--safe-area-inset-left', '59px');
+    document.documentElement.style.setProperty('--safe-area-inset-right', '59px');
+  }
   const viewport = document.querySelector('meta[name="viewport"]');
   viewport?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
 }

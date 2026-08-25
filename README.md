@@ -124,3 +124,26 @@ npm run android:build
 ```
 
 可安装的调试包输出到 `android/app/build/outputs/apk/debug/app-debug.apk`。该版本使用 Android 调试签名，适合本机安装试玩；发布到应用商店前需要配置正式签名并构建 release 包。
+
+## iPhone App
+
+项目已接入 Capacitor iOS，当前目标为 iOS 15 及以上的横屏 iPhone。单机、人机、存档、触感和加入局域网好友房均可使用；iPhone 目前只能作为好友房客机，创建本机房主仍需 Android 版。
+
+构建需要 Node.js 22 或更高版本与 Xcode：
+
+```bash
+npm install
+npm run build
+npm run ios:sync
+npm run ios:open
+```
+
+在 Xcode 中选择 `App` target 与已连接的 iPhone，然后点击 Run。首次真机安装需在 Xcode 登录 Apple 账户、启用自动签名，并在 iPhone 的“设置 → 隐私与安全性 → 开发者模式”中允许开发者模式。iOS 会在第一次加入好友房时询问本地网络权限；允许后才能连接同一 Wi-Fi 下的 Android 房主。
+
+只验证不签名的 iOS 编译可运行：
+
+```bash
+npm run build
+npm run ios:sync
+npm run ios:build
+```

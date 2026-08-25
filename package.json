@@ -1,7 +1,7 @@
 {
   "name": "token-landlords",
   "private": true,
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -9,6 +9,9 @@
     "android:sync": "cap sync android",
     "android:build": "android\\gradlew.bat -p android assembleDebug",
     "android:open": "cap open android",
+    "ios:sync": "cap sync ios",
+    "ios:build": "xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build",
+    "ios:open": "cap open ios",
     "lan:serve": "node server/lanServer.mjs",
     "smoke:lan": "node scripts/lanSmoke.mjs",
     "benchmark:ai": "node scripts/aiBenchmark.mjs",
@@ -21,6 +24,7 @@
     "@capacitor/app": "8.1.1",
     "@capacitor/core": "8.5.0",
     "@capacitor/haptics": "8.0.2",
+    "@capacitor/ios": "8.5.0",
     "@vitejs/plugin-react": "6.1.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
