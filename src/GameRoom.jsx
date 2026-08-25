@@ -72,7 +72,11 @@ const SOUND_PRESETS = {
 
 function useGameAudio(enabled) {
   const contextRef = useRef(null);
-  useEffect(() => () => contextRef.current?.close(), []);
+  useEffect(() => () => {
+    const context = contextRef.current;
+    contextRef.current = null;
+    if (context && context.state !== 'closed') context.close().catch(() => {});
+  }, []);
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return undefined;
     const unlock = () => {
@@ -219,9 +223,11 @@ function PlayedCards({ play }) {
   );
 }
 
+let replayFrameSerial = 0;
+
 function makeReplayFrame(state, event) {
   return {
-    key: `${Date.now()}-${state.replay?.length || 0}-${event.actor ?? 'system'}`,
+    key: `${Date.now()}-${replayFrameSerial += 1}-${event.actor ?? 'system'}`,
     actor: event.actor ?? null,
     label: event.label,
     type: event.type || 'system',
